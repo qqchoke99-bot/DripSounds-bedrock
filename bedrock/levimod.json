@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "waterdripsound",
+  "version": "1.0.0",
+  "minecraft_versions": [
+    "1.26.6X.X"
+  ],
+  "info": {
+    "name": "Drip Sounds",
+    "author": "pieking1215 (Bedrock Port by qqchoke99-bot)",
+    "description": "Plays configurable water and lava dripstone drip sounds on Minecraft Bedrock, with adjustable drip chance, volume, sound category, and dripstone particle scan range/count. A native Bedrock port of the DripSounds Java mod.",
+    "homepage_url": "https://github.com/qqchoke99-bot/DripSounds-bedrock",
+    "icon": "assets/icon.png",
+    "tags": [
+      "Audio",
+      "Immersion"
+    ]
+  },
+  "release_assets": {
+    "include": [
+      "*.levipack",
+      "*.so"
+    ],
+    "labels": {
+      "DripSounds.levipack": "LeviPack (1.26.62)"
+    }
+  }
+}

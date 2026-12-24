@@ -1,0 +1,9 @@
+build/
+build-host/
+build-android/
+.xmake/
+*.levipack
+*.so
+*.o
+*.a
+.DS_Store

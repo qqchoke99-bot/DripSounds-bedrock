@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "requires": {
+    "nlohmann_json": {
+      "version": "3.11.3"
+    },
+    "fmt": {
+      "version": "*"
+    },
+    "preloader": {
+      "versions": {
+        "main": "main"
+      }
+    }
+  }
+}
