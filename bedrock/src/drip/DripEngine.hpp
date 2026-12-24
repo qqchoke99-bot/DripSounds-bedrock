@@ -31,6 +31,10 @@ public:
     bool loadSounds(const std::filesystem::path& resourceRoot);
     void reset();
 
+    // Number of sound events resolved from sounds.json (diagnostics: a zero
+    // count means the bundled assets were not found at the resource path).
+    std::size_t soundEventCount() const { return registry_.eventCount(); }
+
     // Called once per tick from the local player's NormalTick.
     void onFrame(const WorldView& world, const Vec3& playerFeet);
 

@@ -21,20 +21,22 @@ public:
     bool initialize(bool allowLoad = true);
     void shutdown();
 
-    void playSound(const std::string& filePath,
+    bool playSound(const std::string& filePath,
                    const drip::Vec3& pos,
                    float volume,
                    float pitch,
                    bool isMono) override;
 
     // Event-based playback is handled by SoundEngineBackend (which routes
-    // through the game's SoundEngine). FMOD only plays files, so this is a
-    // no-op here.
-    void playEventSound(const std::string& /*soundEventName*/,
+    // through the game's SoundEngine). FMOD only plays files, so this always
+    // reports failure here (the caller then falls back appropriately).
+    bool playEventSound(const std::string& /*soundEventName*/,
                         const drip::Vec3& /*pos*/,
                         float /*volume*/,
                         float /*pitch*/,
-                        bool /*isMono*/) override {}
+                        bool /*isMono*/) override {
+        return false;
+    }
 
     bool playSoundWithResult(const std::string& filePath,
                              const drip::Vec3& pos,

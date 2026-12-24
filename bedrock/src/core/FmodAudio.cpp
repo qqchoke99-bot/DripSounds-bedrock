@@ -1,6 +1,9 @@
 #include "core/FmodAudio.hpp"
 
+#include <pl/Logger.hpp>
+
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <dlfcn.h>
 
@@ -9,6 +12,10 @@ namespace drip::core {
 namespace {
 
 using FMOD_RESULT = int;
+
+pl::log::Logger& fmodLog() {
+    return pl::log::Logger::getOrCreate("DripSounds");
+}
 
 struct FmodVector {
     float x;
@@ -110,7 +117,15 @@ bool FmodAudioBackend::initialize(bool allowLoad) {
             fmodHandle_ = dlopen("libfmod.so", RTLD_LAZY | RTLD_GLOBAL);
         }
     }
-    if (!fmodHandle_) return false;
+    if (!fmodHandle_) {
+        static std::atomic<int> sWarned{0};
+        if (sWarned.fetch_add(1, std::memory_order_relaxed) < 3) {
+            fmodLog().warn("dlopen(libfmod.so) failed (allowLoad={}); custom drip audio "
+                           "will be silent and only the vanilla-event fallback can play",
+                           allowLoad);
+        }
+        return false;
+    }
 
     void* symCreate = dlsym(fmodHandle_, "FMOD_System_Create");
     // Hook the full C++ FMOD::System methods rather than the 12-byte C thunk
@@ -156,12 +171,35 @@ bool FmodAudioBackend::initialize(bool allowLoad) {
             reinterpret_cast<pl::memory::FuncPtr*>(&gOrigUpdate));
     }
 
-    return gCreateSound != nullptr && gPlaySound != nullptr;
+    const bool hooksOk = createHook_.installed() && initHook_.installed() &&
+                         updateHook_.installed();
+    const bool callsOk = gCreateSound != nullptr && gPlaySound != nullptr;
+    if ((!hooksOk || !callsOk) ) {
+        static std::atomic<int> sWarned{0};
+        if (sWarned.fetch_add(1, std::memory_order_relaxed) < 3) {
+            fmodLog().warn(
+                "FMOD setup incomplete: hooks(create={},init={},update={}) "
+                "calls(createSound={}, playSound={})",
+                createHook_.installed(), initHook_.installed(),
+                updateHook_.installed(), gCreateSound != nullptr,
+                gPlaySound != nullptr);
+        }
+    }
+    return callsOk;
 }
 
 void FmodAudioBackend::onFmodSystemReady(void* system) {
     void* prev = fmodSystem_.exchange(system, std::memory_order_acq_rel);
     if (prev != system) {
+        // First capture proves the FMOD hooks fired; a later change means the
+        // game recreated its audio system (cache must be rebuilt).
+        if (!prev) {
+            fmodLog().info("FMOD system captured at {}", static_cast<const void*>(system));
+        } else {
+            fmodLog().info("FMOD system changed {} -> {}; sound cache cleared",
+                           static_cast<const void*>(prev),
+                           static_cast<const void*>(system));
+        }
         std::lock_guard<std::mutex> lock(mutex_);
         clearSoundCache();
     }
@@ -180,7 +218,15 @@ void* FmodAudioBackend::getOrCreateSound(void* sys, const std::string& filePath,
                         (is3D ? kFmod3D : kFmod2D);
 
     void* sound = nullptr;
-    if (gCreateSound(sys, filePath.c_str(), mode, nullptr, &sound) != 0 || !sound) {
+    const FMOD_RESULT createRes =
+        gCreateSound(sys, filePath.c_str(), mode, nullptr, &sound);
+    if (createRes != 0 || !sound) {
+        static std::atomic<int> sWarned{0};
+        if (sWarned.fetch_add(1, std::memory_order_relaxed) < 8) {
+            fmodLog().warn("FMOD CreateSound failed (res={}) for {}; falling back to the "
+                           "vanilla drip event",
+                           static_cast<int>(createRes), filePath);
+        }
         return nullptr;
     }
     if (gSoundSetMode) {
@@ -197,12 +243,12 @@ void* FmodAudioBackend::getOrCreateSound(void* sys, const std::string& filePath,
     return sound;
 }
 
-void FmodAudioBackend::playSound(const std::string& filePath,
+bool FmodAudioBackend::playSound(const std::string& filePath,
                                  const drip::Vec3& pos,
                                  float volume,
                                  float pitch,
                                  bool isMono) {
-    playSoundWithResult(filePath, pos, volume, pitch, isMono);
+    return playSoundWithResult(filePath, pos, volume, pitch, isMono);
 }
 
 bool FmodAudioBackend::playSoundWithResult(const std::string& filePath,
@@ -211,7 +257,16 @@ bool FmodAudioBackend::playSoundWithResult(const std::string& filePath,
                                            float pitch,
                                            bool isMono) {
     void* sys = fmodSystem_.load(std::memory_order_acquire);
-    if (!sys || !gPlaySound) return false;
+    if (!sys || !gPlaySound) {
+        static std::atomic<int> sWarned{0};
+        if (sWarned.fetch_add(1, std::memory_order_relaxed) < 5) {
+            fmodLog().warn("playSound skipped: FMOD system {} (hooks not fired yet?) "
+                           "/ PlaySound symbol {}",
+                           sys ? "captured" : "NOT captured",
+                           gPlaySound ? "resolved" : "missing");
+        }
+        return false;
+    }
 
     const float clampedVol = std::clamp(volume, 0.0f, 2.0f);
     // Match Minecraft OpenAL pitch clamp [0.5f, 2.0f]
@@ -224,10 +279,17 @@ bool FmodAudioBackend::playSoundWithResult(const std::string& filePath,
 
     std::lock_guard<std::mutex> lock(mutex_);
     void* sound = getOrCreateSound(sys, filePath, use3D);
-    if (!sound) return false;
+    if (!sound) return false; // CreateSound failure already logged (rate-limited)
 
     void* channel = nullptr;
-    if (gPlaySound(sys, sound, nullptr /* master channel group */, 1 /* paused */, &channel) != 0 || !channel) {
+    const FMOD_RESULT playRes =
+        gPlaySound(sys, sound, nullptr /* master channel group */, 1 /* paused */, &channel);
+    if (playRes != 0 || !channel) {
+        static std::atomic<int> sWarned{0};
+        if (sWarned.fetch_add(1, std::memory_order_relaxed) < 5) {
+            fmodLog().warn("FMOD PlaySound failed (res={}) for {}",
+                           static_cast<int>(playRes), filePath);
+        }
         return false;
     }
 
@@ -256,9 +318,22 @@ bool FmodAudioBackend::playSoundWithResult(const std::string& filePath,
         gChannelSetPitch(channel, clampedPitch);
     }
     if (gChannelSetPaused) {
-        if (gChannelSetPaused(channel, 0 /* unpause */) != 0) {
+        const FMOD_RESULT unpauseRes = gChannelSetPaused(channel, 0 /* unpause */);
+        if (unpauseRes != 0) {
+            static std::atomic<int> sWarned{0};
+            if (sWarned.fetch_add(1, std::memory_order_relaxed) < 5) {
+                fmodLog().warn("FMOD unpause failed (res={}) for {}",
+                               static_cast<int>(unpauseRes), filePath);
+            }
             return false;
         }
+    }
+
+    // One success line proves the whole FMOD chain (system capture ->
+    // CreateSound -> PlaySound -> unpause) works on this device.
+    static std::atomic<bool> sLoggedSuccess{false};
+    if (!sLoggedSuccess.exchange(true, std::memory_order_relaxed)) {
+        fmodLog().info("first FMOD drip playback succeeded: {}", filePath);
     }
     return true;
 }

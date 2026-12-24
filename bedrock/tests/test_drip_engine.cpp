@@ -70,20 +70,26 @@ std::uint64_t pack(int x, int y, int z) {
 
 // A mock audio backend that records what was played, so we can verify the
 // engine dispatches the vanilla drip sound events (matching the original mod).
+// soundResult/eventResult control success so tests can exercise the fallback
+// and suppression-on-success logic.
 struct MockAudioBackend : drip::IAudioBackend {
     std::vector<std::string> playedFiles;
     std::vector<std::string> playedEvents;
     std::vector<drip::Vec3> playedPositions;
+    bool soundResult = true;
+    bool eventResult = true;
 
-    void playSound(const std::string& filePath, const drip::Vec3& pos,
+    bool playSound(const std::string& filePath, const drip::Vec3& pos,
                    float, float, bool) override {
         playedFiles.push_back(filePath);
         playedPositions.push_back(pos);
+        return soundResult;
     }
-    void playEventSound(const std::string& eventName, const drip::Vec3& pos,
+    bool playEventSound(const std::string& eventName, const drip::Vec3& pos,
                         float, float, bool) override {
         playedEvents.push_back(eventName);
         playedPositions.push_back(pos);
+        return eventResult;
     }
 };
 
@@ -272,6 +278,8 @@ void testSoundRegistry() {
     check(ok, "sounds.json loads");
     check(registry.hasEvent("drip.water"), "drip.water event present");
     check(registry.hasEvent("drip.lava"), "drip.lava event present");
+    check(registry.hasEvent("drip.water_cauldron"), "drip.water_cauldron event present");
+    check(registry.hasEvent("drip.lava_cauldron"), "drip.lava_cauldron event present");
 
     std::mt19937 rng(11);
     const drip::SoundVariant* water = registry.pickRandom("drip.water", rng);
@@ -324,9 +332,10 @@ void testVanillaDropSound() {
 
     bool playedVanillaWater = false;
     for (const auto& ev : backend.playedEvents) {
-        if (ev == "minecraft:pointed_dripstone_drip_water") playedVanillaWater = true;
+        // Bedrock's real event name (the Java name does not exist in Bedrock).
+        if (ev == "drip.water.pointed_dripstone") playedVanillaWater = true;
     }
-    check(playedVanillaWater, "vanilla mode dispatches minecraft:pointed_dripstone_drip_water");
+    check(playedVanillaWater, "vanilla mode dispatches Bedrock drip.water.pointed_dripstone");
     check(backend.playedFiles.empty(), "vanilla mode does not play custom files");
 
     // Now flip to custom-file mode (the default) and verify it plays the real
@@ -349,6 +358,119 @@ void testVanillaDropSound() {
     check(playedFsb, "custom mode plays FSB (FMOD Studio Bank) audio files");
 }
 
+// Dense dripstone+water field used by the playback/suppression tests.
+void buildDripField(MockWorld& world) {
+    for (int x = -3; x <= 3; ++x) {
+        for (int z = -3; z <= 3; ++z) {
+            world.blocks[pack(x, 64, z)] = "minecraft:dripstone_block";
+            world.blocks[pack(x, 65, z)] = "minecraft:water";
+        }
+    }
+}
+
+void testVanillaFallbackWhenCustomFails() {
+    // Default mode is the bundled FSB audio. If FMOD playback fails (system
+    // not captured, CreateSound rejects the file, ...), the engine must fall
+    // back to the Bedrock vanilla drip event so a drip is still audible.
+    MockWorld world;
+    buildDripField(world);
+
+    drip::DripConfig config;
+    config.dripChance = 1;
+    config.volume = 1.0;
+    config.useVanillaDripSound = false; // custom-FSB default mode
+
+    MockAudioBackend backend;
+    backend.soundResult = false; // FMOD playback fails
+    backend.eventResult = true;  // vanilla dispatch works
+
+    drip::DripEngine engine;
+    engine.configure(config);
+    engine.setAudioBackend(&backend);
+    engine.loadSounds(std::filesystem::current_path() / "assets");
+
+    for (int i = 0; i < 5; ++i) {
+        engine.onFrame(world, drip::Vec3(0.5f, 64.0f, 0.5f));
+    }
+
+    check(!backend.playedFiles.empty(), "custom playback attempted before fallback");
+    bool fellBack = false;
+    for (const auto& ev : backend.playedEvents) {
+        if (ev == "drip.water.pointed_dripstone") fellBack = true;
+    }
+    check(fellBack, "falls back to Bedrock vanilla event when FMOD playback fails");
+    check(engine.hasRecentDripNear({0.5f, 64.0f, 0.5f}),
+          "suppression recorded when fallback playback succeeded");
+}
+
+void testNoSuppressionWhenAllPlaybackFails() {
+    // When EVERY playback path fails, nothing may be recorded for suppression
+    // — otherwise the game's own native drip sound gets muted too and the
+    // player hears nothing at all (the original no-sound bug).
+    MockWorld world;
+    buildDripField(world);
+
+    drip::DripConfig config;
+    config.dripChance = 1;
+    config.volume = 1.0;
+    config.useVanillaDripSound = false;
+
+    MockAudioBackend backend;
+    backend.soundResult = false; // FMOD playback fails
+    backend.eventResult = false; // vanilla dispatch also fails
+
+    drip::DripEngine engine;
+    engine.configure(config);
+    engine.setAudioBackend(&backend);
+    engine.loadSounds(std::filesystem::current_path() / "assets");
+
+    for (int i = 0; i < 5; ++i) {
+        engine.onFrame(world, drip::Vec3(0.5f, 64.0f, 0.5f));
+    }
+
+    check(!backend.playedFiles.empty(), "custom playback attempted");
+    check(!backend.playedEvents.empty(), "vanilla fallback attempted");
+    check(!engine.hasRecentDripNear({0.5f, 64.0f, 0.5f}),
+          "no suppression recorded when every playback failed");
+}
+
+void testCauldronDripVariants() {
+    // Water above the dripstone and a cauldron below -> the cauldron drip
+    // variant (Bedrock: cauldron_drip.water.pointed_dripstone).
+    MockWorld world;
+    for (int x = -3; x <= 3; ++x) {
+        for (int z = -3; z <= 3; ++z) {
+            world.blocks[pack(x, 64, z)] = "minecraft:dripstone_block";
+            world.blocks[pack(x, 65, z)] = "minecraft:water";
+            world.blocks[pack(x, 63, z)] = "minecraft:water_cauldron";
+        }
+    }
+
+    drip::DripConfig config;
+    config.dripChance = 1;
+    config.volume = 1.0;
+    config.useVanillaDripSound = true;
+
+    MockAudioBackend backend;
+    drip::DripEngine engine;
+    engine.configure(config);
+    engine.setAudioBackend(&backend);
+    engine.loadSounds(std::filesystem::current_path() / "assets");
+
+    for (int i = 0; i < 5; ++i) {
+        engine.onFrame(world, drip::Vec3(0.5f, 64.0f, 0.5f));
+    }
+
+    bool cauldronEvent = false;
+    bool plainEvent = false;
+    for (const auto& ev : backend.playedEvents) {
+        if (ev == "cauldron_drip.water.pointed_dripstone") cauldronEvent = true;
+        if (ev == "drip.water.pointed_dripstone") plainEvent = true;
+    }
+    check(cauldronEvent, "vanilla mode uses cauldron_drip.water.pointed_dripstone into a cauldron");
+    check(!plainEvent, "cauldron drips do not use the plain landing event");
+}
+
 void testEngineReset() {
     drip::DripEngine engine;
     engine.reset();
@@ -369,6 +491,9 @@ int main() {
     testSoundRegistry();
     testConfigDefaults();
     testVanillaDropSound();
+    testVanillaFallbackWhenCustomFails();
+    testNoSuppressionWhenAllPlaybackFails();
+    testCauldronDripVariants();
     testEngineReset();
 
     if (gFailures == 0) {

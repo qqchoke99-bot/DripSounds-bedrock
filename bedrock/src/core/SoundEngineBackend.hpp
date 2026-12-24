@@ -14,20 +14,20 @@ namespace drip::core {
 //    (used only when useVanillaDripSound is disabled).
 class SoundEngineBackend final : public drip::IAudioBackend {
 public:
-    void playSound(const std::string& filePath,
+    bool playSound(const std::string& filePath,
                    const drip::Vec3& pos,
                    float volume,
                    float pitch,
                    bool isMono) override {
-        FmodAudioBackend::get().playSound(filePath, pos, volume, pitch, isMono);
+        return FmodAudioBackend::get().playSoundWithResult(filePath, pos, volume, pitch, isMono);
     }
 
-    void playEventSound(const std::string& soundEventName,
+    bool playEventSound(const std::string& soundEventName,
                         const drip::Vec3& pos,
                         float volume,
                         float pitch,
                         bool /*isMono*/) override {
-        GameBridge::get().dispatchSoundEvent(soundEventName, pos, volume, pitch);
+        return GameBridge::get().dispatchSoundEvent(soundEventName, pos, volume, pitch);
     }
 };
 

@@ -141,8 +141,6 @@ bool ResolvedSignatures::resolveAll() {
         "? ? ? FC ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 ? ? ? D1 54 D0 3B D5 F3 03 00 AA ? ? ? F9 ? ? ? F8 ? ? ? 39";
     static const std::string kSigLevelInit62 =
         "? ? ? D1 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 ? ? ? A9 5C D0 3B D5 ? ? ? ? ? ? ? 91";
-    static const std::string kSigLevelInit70 =
-        "FD 7B BA A9 FC 6F 01 A9 FA 67 02 A9 F8 5F 03 A9 F6 57 04 A9 F4 4F 05 A9 FD 03 00 91 FF 43 08 D1 E1 8F 01 A9 48 D0 3B D5 ? ? ? ? ? ? ? 91 E5 A3 00 A9 F3 03 00 AA ? ? 40 F9";
     static const std::string kSigLevelDtor =
         "? ? ? D1 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 56 D0 3B D5 ? ? ? ? ? ? ? 91 ? ? ? F9 F3 03 00 AA ? ? ? 91";
     static const std::string kSigClientInstanceUpdate =
@@ -153,25 +151,22 @@ bool ResolvedSignatures::resolveAll() {
         "? ? ? D1 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 56 D0 3B D5 ? ? ? F9 ? ? ? F9 ? ? ? B9 ? ? ? 79 1F 01 09 6B ? ? ? 54 ? ? ? 79 F3 03 00 AA 1F 01 09 6B ? ? ? 54 E0 03 00 91";
     static const std::string kSigItemStackBaseGetRawNameId62 =
         "? ? ? A9 ? ? ? A9 FD 03 00 91 F3 03 08 AA ? ? ? F9 ? ? ? A9 ? ? ? F9 ? ? ? B4 ? ? ? F9";
-    static const std::string kSigItemStackBaseGetRawNameId70 =
-        "? ? ? D1 ? ? ? A9 ? ? ? F9 ? ? ? A9 ? ? ? 91 55 D0 3B D5 F3 03 08 AA ? ? 40 F9 ? ? ? F8 ? ? 40 F9 ? ? 00 A9 ? ? 00 F9 ? ? 00 B4 ? ? 40 F9 ? ? 00 B4 00 A5 40 F9";
-    static const std::string kSigSoundEnginePlay =
-        "? ? ? D1 E9 23 ? 6D FD 7B ? A9 ? ? ? ? F6 57 ? A9 F4 4F ? A9 FD 43 ? 91 56 D0 3B D5 28 40 20 1E 09 40 20 1E C8 16 40 F9 F3 03 04 AA F4 03 03 AA";
-    static const std::string kSigSoundEnginePlayOptions =
-        "FF 83 01 D1 E8 13 00 FD FD 7B 03 A9 F6 57 04 A9 F4 4F 05 A9 FD C3 00 91 56 D0 3B D5 C8 16 40 F9 E8 0F 00 F9 ? ? ? 39 E8 00 00 36 00 00 80 92 C8 16 40 F9 E9 0F 40 F9 1F 01 09 EB";
 
+    // NOTE: The SoundEngine (11SoundEngine) is resolved ONLY via RTTI vtable
+    // resolution (resolveVtableSlotsExact below), never via byte-signature scan.
+    // Signature patterns for SoundEngine::play / play(PlaySoundOptions) are
+    // version-specific and unstable; scanning for them on a 26.62 binary with
+    // 26.70 patterns causes false matches and hooks installed at wrong
+    // addresses -> memory corruption -> SIGABRT. This matches the verified
+    // Presence Footsteps 1.26.62.1 reference exactly.
     const std::vector<std::string> batch{
         kSigNormalTick,
         kSigLevelInit62,
-        kSigLevelInit70,
         kSigLevelDtor,
         kSigClientInstanceUpdate,
         kSigClientInstanceGetLocalPlayer,
         kSigBlockSourceGetBlock,
         kSigItemStackBaseGetRawNameId62,
-        kSigItemStackBaseGetRawNameId70,
-        kSigSoundEnginePlay,
-        kSigSoundEnginePlayOptions,
     };
 
     auto resolved = pl::memory::resolveSignatures(batch, kModule);
@@ -181,37 +176,34 @@ bool ResolvedSignatures::resolveAll() {
     };
 
     normalTick = get(kSigNormalTick);
-    const uintptr_t levelInit62 = get(kSigLevelInit62);
-    const uintptr_t levelInit70 = get(kSigLevelInit70);
+    levelInit = get(kSigLevelInit62);
     levelDtor = get(kSigLevelDtor);
     clientInstanceUpdate = get(kSigClientInstanceUpdate);
     clientInstanceGetLocalPlayer = get(kSigClientInstanceGetLocalPlayer);
     blockSourceGetBlock = get(kSigBlockSourceGetBlock);
 
-    // ABI detection: 26.70 leaves a distinct level-init / item-stack signature
-    // footprint. We also resolve the SoundEngine RTTI vtable (used by the audio
-    // hooks) which only exists on the supported builds.
-    const uintptr_t rawName62 = get(kSigItemStackBaseGetRawNameId62);
-    const uintptr_t rawName70 = get(kSigItemStackBaseGetRawNameId70);
-
+    // Resolve the SoundEngine RTTI vtable slots (play at slot 2, play(PlaySoundOptions) at slot 3).
+    // This is the ONLY way the SoundEngine is resolved — matching the verified
+    // Presence Footsteps 1.26.62.1 reference. Byte-signature scanning for
+    // SoundEngine methods is version-specific and causes false matches on
+    // mismatched builds, leading to hooks at wrong addresses and SIGABRT.
     uintptr_t rttiPlay = 0;
     uintptr_t rttiPlayOptions = 0;
-    const bool hasRtti = resolveVtableSlotsExact("11SoundEngine", rttiPlay, rttiPlayOptions);
-
-    soundEnginePlay = rttiPlay;
-    soundEnginePlayOptions = rttiPlayOptions;
-
-    if (levelInit70 != 0 || rawName70 != 0 || !hasRtti) {
-        abi = BedrockAbi::V1_26_70;
-    } else if (levelInit62 != 0 || rawName62 != 0 || hasRtti) {
-        abi = BedrockAbi::V1_26_62;
+    if (!resolveVtableSlotsExact("11SoundEngine", rttiPlay, rttiPlayOptions)) {
+        // Fallback to the preloader's vtable function resolver if our exact
+        // resolver fails (same fallback chain as the PF62 reference).
+        soundEnginePlay = pl::memory::resolveVtableFunction("11SoundEngine", 2, kModule);
+        soundEnginePlayOptions = pl::memory::resolveVtableFunction("11SoundEngine", 3, kModule);
     } else {
-#ifdef DRIP_TARGET_26_70
-        abi = BedrockAbi::V1_26_70;
-#else
-        abi = BedrockAbi::V1_26_62;
-#endif
+        soundEnginePlay = rttiPlay;
+        soundEnginePlayOptions = rttiPlayOptions;
     }
+
+    // This port targets ONLY Bedrock 1.26.62.1 (explicitly NOT 26.70). The ABI
+    // is fixed at 26.62; there is no 26.70 fallback. (Previously a failed RTTI
+    // resolution could wrongly select a 26.70 offset table, applying mismatched
+    // offsets to a 26.62 binary and causing a native SIGABRT crash.)
+    abi = BedrockAbi::V1_26_62;
 
     return normalTick != 0;
 }

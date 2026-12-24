@@ -1,6 +1,9 @@
 #include "core/GameBridge.hpp"
 #include "core/BedrockAbi.hpp"
 
+#include <pl/Logger.hpp>
+
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -203,10 +206,14 @@ std::string readBlockId(const void* blockPtr) {
     const auto& o = off();
     const void* blockType = readMem<const void*>(blockPtr, o.Block_mBlockType);
     if (!blockType) return "minecraft:air";
-    const void* fullNameHs =
-        reinterpret_cast<const std::byte*>(blockType) + o.BlockType_mNameInfo + o.NameInfo_mFullName;
-    std::string id = readHashedString(fullNameHs, o);
-    return id.empty() ? std::string("minecraft:air") : id;
+    // Direct std::string* cast at BlockType_mNameInfo + NameInfo_mFullName + HashedString_mString.
+    // This matches the verified Presence Footsteps 1.26.62.1 reference exactly —
+    // no variant HashedString handling is needed for block name lookups on 26.62.
+    const auto* nameStr = reinterpret_cast<const std::string*>(
+        reinterpret_cast<const std::byte*>(blockType) +
+        o.BlockType_mNameInfo + o.NameInfo_mFullName + o.HashedString_mString);
+    if (!nameStr || nameStr->empty()) return "minecraft:air";
+    return *nameStr;
 }
 
 bool isBlockSolidBlocking(const void* blockPtr) {
@@ -228,7 +235,7 @@ void populateBlockFlags(drip::BlockSnapshot& snap) {
     snap.isWater = (id == "minecraft:water" || id == "minecraft:flowing_water");
     snap.isLava = (id == "minecraft:lava" || id == "minecraft:flowing_lava");
     snap.isLiquid = snap.isWater || snap.isLava;
-    snap.isSolidBlocking = snap.isSolidBlocking;
+    // isSolidBlocking was already set by isBlockSolidBlocking() before this call.
 }
 
 class BedrockWorldView final : public drip::WorldView {
@@ -409,20 +416,48 @@ void GameBridge::captureSoundEngine(void* soundEngine) {
     }
 }
 
-void GameBridge::dispatchSoundEvent(const std::string& soundEventName,
+bool GameBridge::dispatchSoundEvent(const std::string& soundEventName,
                                     const drip::Vec3& pos,
                                     float volume,
                                     float pitch) {
-    if (soundEventName.empty()) return;
+    if (soundEventName.empty()) return false;
     void* se = soundEngine_.load(std::memory_order_acquire);
-    if (!se || !gOrigSoundPlay) return;
+    if (!se || !gOrigSoundPlay) {
+        static std::atomic<int> sWarned{0};
+        if (sWarned.fetch_add(1, std::memory_order_relaxed) < 5) {
+            pl::log::Logger::getOrCreate("DripSounds").warn(
+                "dispatchSoundEvent({}): SoundEngine unavailable (captured={}, playResolved={})",
+                soundEventName, se != nullptr, gOrigSoundPlay != nullptr);
+        }
+        return false;
+    }
 
     // Call the original (unhooked) SoundEngine::play directly. This plays the
     // vanilla dripstone drip sound using the game's own audio, matching the
     // original Java mod exactly, and bypasses our sound hook so our own drip is
     // never suppressed. The game's separate native drip playback is suppressed
     // separately via shouldSuppressVanillaSound + hasRecentDripNear.
-    gOrigSoundPlay(se, soundEventName, pos, volume, pitch, nullptr, nullptr);
+    //
+    // Bedrock registers vanilla sound events under bare keys (e.g.
+    // "drip.water.pointed_dripstone" in sound definitions). Try the name as
+    // given first; if the engine returns no handle, retry with an explicit
+    // "minecraft:" prefix so either registration style resolves.
+    std::uint64_t handle =
+        gOrigSoundPlay(se, soundEventName, pos, volume, pitch, nullptr, nullptr);
+    if (handle == 0 && soundEventName.find(':') == std::string::npos) {
+        handle = gOrigSoundPlay(se, "minecraft:" + soundEventName, pos, volume, pitch,
+                                nullptr, nullptr);
+    }
+    if (handle == 0) {
+        static std::atomic<int> sWarned{0};
+        if (sWarned.fetch_add(1, std::memory_order_relaxed) < 5) {
+            pl::log::Logger::getOrCreate("DripSounds").warn(
+                "dispatchSoundEvent({}): SoundEngine returned no handle (event may be "
+                "unregistered on this build)",
+                soundEventName);
+        }
+    }
+    return handle != 0;
 }
 
 bool GameBridge::shouldSuppressVanillaSound(const std::string& name, const drip::Vec3& pos) {
@@ -443,7 +478,20 @@ bool GameBridge::shouldSuppressVanillaSound(const std::string& name, const drip:
         sv == "drip.lava";
 
     if (!isVanillaDrip) return false;
-    return suppressNear_(pos);
+
+    const bool suppress = suppressNear_(pos);
+    if (suppress) {
+        // Rate-limited: proves on-device that native drip sounds exist and are
+        // being muted because our own playback was recorded as successful.
+        static std::atomic<int> sCount{0};
+        const int n = sCount.fetch_add(1, std::memory_order_relaxed);
+        if (n < 5 || (n % 50) == 0) {
+            pl::log::Logger::getOrCreate("DripSounds").info(
+                "suppressed native drip sound '{}' at ({:.1f}, {:.1f}, {:.1f}) [#{}]",
+                name, pos.x, pos.y, pos.z, n + 1);
+        }
+    }
+    return suppress;
 }
 
 } // namespace drip::core
