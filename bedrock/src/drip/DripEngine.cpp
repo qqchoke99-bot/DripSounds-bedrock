@@ -8,8 +8,17 @@ namespace drip {
 namespace {
 constexpr std::uint64_t kRecentPlayWindowMs = 2500;
 
+// Custom-sound registry event keys (used only when useVanillaDripSound is off).
 std::string eventNameFor(DripKind kind) {
     return kind == DripKind::Water ? "drip.water" : "drip.lava";
+}
+
+// Vanilla Bedrock dripstone drip sound events — the exact sounds the original
+// Java DripSounds mod plays (SoundEvents.POINTED_DRIPSTONE_DRIP_WATER/LAVA).
+std::string vanillaEventNameFor(DripKind kind) {
+    return kind == DripKind::Water
+               ? "minecraft:pointed_dripstone_drip_water"
+               : "minecraft:pointed_dripstone_drip_lava";
 }
 } // namespace
 
@@ -46,10 +55,6 @@ void DripEngine::onFrame(const WorldView& world, const Vec3& playerFeet) {
 }
 
 void DripEngine::playDrip(const DripEvent& event) {
-    const std::string eventName = eventNameFor(event.kind);
-    const SoundVariant* variant = registry_.pickRandom(eventName, rng_);
-    if (!variant || variant->filePath.empty()) return;
-
     // Mirror MixinFallAndLandParticle's volume math:
     //   vol = clamp(config.volume * volumeMod, 0, 1)
     //   if useDripstoneSounds: vol *= random*0.7 + 0.3   (vanilla randomization)
@@ -63,19 +68,34 @@ void DripEngine::playDrip(const DripEvent& event) {
 
     if (vol <= 0.001f) return;
 
-    // Route through the injected audio backend (the FMOD backend on Android),
-    // 3D-positioned at the dripstone.
-    if (audioBackend_) {
-        audioBackend_->playSound(
-            variant->filePath, event.position, vol, variant->pitch, true);
-    }
-
-    // Record the playback so GameBridge can suppress a matching vanilla drip.
+    // Record the playback first so GameBridge can suppress the game's matching
+    // native drip sound (fired later in the same tick), preventing double audio.
     const std::uint64_t now = nowMillis();
     {
         std::lock_guard<std::mutex> lock(recentMutex_);
         recentPlays_[recentCursor_ % recentPlays_.size()] = RecentPlay{event.position, now, true};
         ++recentCursor_;
+    }
+
+    // Route through the injected audio backend, 3D-positioned at the dripstone.
+    //
+    // By default (useVanillaDripSound = false) we play the bundled real
+    // DripSounds audio (FSB FMOD Studio Banks) via FMOD - the actual
+    // original-mod audio, the truest match to the original drop sound. The
+    // optional useVanillaDripSound = true path plays the vanilla dripstone drip
+    // sound events instead (minecraft:pointed_dripstone_drip_water/_lava),
+    // matching the original Java mod's SoundEvents.POINTED_DRIPSTONE_DRIP_*.
+    if (audioBackend_) {
+        if (config_.useVanillaDripSound) {
+            audioBackend_->playEventSound(
+                vanillaEventNameFor(event.kind), event.position, vol, 1.0f, true);
+        } else {
+            const SoundVariant* variant = registry_.pickRandom(eventNameFor(event.kind), rng_);
+            if (variant && !variant->filePath.empty()) {
+                audioBackend_->playSound(
+                    variant->filePath, event.position, vol, variant->pitch, true);
+            }
+        }
     }
 }
 

@@ -409,6 +409,22 @@ void GameBridge::captureSoundEngine(void* soundEngine) {
     }
 }
 
+void GameBridge::dispatchSoundEvent(const std::string& soundEventName,
+                                    const drip::Vec3& pos,
+                                    float volume,
+                                    float pitch) {
+    if (soundEventName.empty()) return;
+    void* se = soundEngine_.load(std::memory_order_acquire);
+    if (!se || !gOrigSoundPlay) return;
+
+    // Call the original (unhooked) SoundEngine::play directly. This plays the
+    // vanilla dripstone drip sound using the game's own audio, matching the
+    // original Java mod exactly, and bypasses our sound hook so our own drip is
+    // never suppressed. The game's separate native drip playback is suppressed
+    // separately via shouldSuppressVanillaSound + hasRecentDripNear.
+    gOrigSoundPlay(se, soundEventName, pos, volume, pitch, nullptr, nullptr);
+}
+
 bool GameBridge::shouldSuppressVanillaSound(const std::string& name, const drip::Vec3& pos) {
     if (!suppressNear_) return false;
 

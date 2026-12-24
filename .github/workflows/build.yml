@@ -9,6 +9,9 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bedrock
     steps:
       - uses: actions/checkout@v4
 
@@ -21,6 +24,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     needs: test
+    defaults:
+      run:
+        working-directory: bedrock
     steps:
       - uses: actions/checkout@v4
 
@@ -143,6 +149,6 @@ jobs:
         with:
           name: DripSounds-levipack
           path: |
-            build-android/DripSounds.levipack
-            build-android/libDripSounds.so
+            bedrock/build-android/DripSounds.levipack
+            bedrock/build-android/libDripSounds.so
           if-no-files-found: error

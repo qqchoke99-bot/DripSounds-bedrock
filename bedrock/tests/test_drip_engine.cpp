@@ -68,6 +68,25 @@ std::uint64_t pack(int x, int y, int z) {
            static_cast<std::uint64_t>(z + 1024);
 }
 
+// A mock audio backend that records what was played, so we can verify the
+// engine dispatches the vanilla drip sound events (matching the original mod).
+struct MockAudioBackend : drip::IAudioBackend {
+    std::vector<std::string> playedFiles;
+    std::vector<std::string> playedEvents;
+    std::vector<drip::Vec3> playedPositions;
+
+    void playSound(const std::string& filePath, const drip::Vec3& pos,
+                   float, float, bool) override {
+        playedFiles.push_back(filePath);
+        playedPositions.push_back(pos);
+    }
+    void playEventSound(const std::string& eventName, const drip::Vec3& pos,
+                        float, float, bool) override {
+        playedEvents.push_back(eventName);
+        playedPositions.push_back(pos);
+    }
+};
+
 void testDripstoneDetection() {
     check(drip::DripScanner::isDripstone({"minecraft:dripstone_block", true, false, false, false, false, false}),
           "recognizes minecraft:dripstone_block");
@@ -269,10 +288,65 @@ void testConfigDefaults() {
     check(std::abs(config.volume - 0.3) < 1e-9, "config volume defaults to 0.3");
     check(config.dripChance == 10, "config dripChance defaults to 10");
     check(config.useDripstoneSounds, "config useDripstoneSounds defaults to true");
+    check(config.useVanillaDripSound == false, "config useVanillaDripSound defaults to false (real FSB audio)");
     check(config.soundCategory == "ambient", "config soundCategory defaults to ambient");
     check(std::abs(config.blockAnimateRangeMultiplier - 1.0) < 1e-9, "range multiplier defaults to 1.0");
     check(std::abs(config.blockAnimateCountMultiplier - 1.0) < 1e-9, "count multiplier defaults to 1.0");
     check(config.isActive(), "config is active by default");
+}
+
+void testVanillaDropSound() {
+    // Build a dense dripstone+water field around the player so drips fire.
+    MockWorld world;
+    for (int x = -3; x <= 3; ++x) {
+        for (int z = -3; z <= 3; ++z) {
+            world.blocks[pack(x, 64, z)] = "minecraft:dripstone_block";
+            world.blocks[pack(x, 65, z)] = "minecraft:water";
+        }
+    }
+
+    drip::DripConfig config;
+    config.dripChance = 1;
+    config.volume = 1.0;
+    config.useVanillaDripSound = true; // vanilla-event fallback mode
+
+    MockAudioBackend backend;
+    drip::DripEngine engine;
+    engine.configure(config);
+    engine.setAudioBackend(&backend);
+    engine.loadSounds(std::filesystem::current_path() / "assets");
+
+    // Drive several ticks. With vanilla mode, the engine should dispatch the
+    // vanilla dripstone drip water event (matching the original mod).
+    for (int i = 0; i < 5; ++i) {
+        engine.onFrame(world, drip::Vec3(0.5f, 64.0f, 0.5f));
+    }
+
+    bool playedVanillaWater = false;
+    for (const auto& ev : backend.playedEvents) {
+        if (ev == "minecraft:pointed_dripstone_drip_water") playedVanillaWater = true;
+    }
+    check(playedVanillaWater, "vanilla mode dispatches minecraft:pointed_dripstone_drip_water");
+    check(backend.playedFiles.empty(), "vanilla mode does not play custom files");
+
+    // Now flip to custom-file mode (the default) and verify it plays the real
+    // DripSounds FSB audio via FMOD instead of vanilla events.
+    config.useVanillaDripSound = false;
+    MockAudioBackend backend2;
+    drip::DripEngine engine2;
+    engine2.configure(config);
+    engine2.setAudioBackend(&backend2);
+    engine2.loadSounds(std::filesystem::current_path() / "assets");
+    for (int i = 0; i < 5; ++i) {
+        engine2.onFrame(world, drip::Vec3(0.5f, 64.0f, 0.5f));
+    }
+    check(backend2.playedEvents.empty(), "custom mode does not dispatch vanilla events");
+    check(!backend2.playedFiles.empty(), "custom mode plays custom sound files");
+    bool playedFsb = false;
+    for (const auto& f : backend2.playedFiles) {
+        if (f.size() >= 4 && f.compare(f.size() - 4, 4, ".fsb") == 0) playedFsb = true;
+    }
+    check(playedFsb, "custom mode plays FSB (FMOD Studio Bank) audio files");
 }
 
 void testEngineReset() {
@@ -294,6 +368,7 @@ int main() {
     testCountMultiplier();
     testSoundRegistry();
     testConfigDefaults();
+    testVanillaDropSound();
     testEngineReset();
 
     if (gFailures == 0) {

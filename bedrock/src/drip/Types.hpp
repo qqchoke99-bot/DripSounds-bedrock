@@ -70,11 +70,24 @@ public:
 class IAudioBackend {
 public:
     virtual ~IAudioBackend() = default;
+
+    // Play an audio file (e.g. a custom .wav/.ogg) — used for the optional
+    // custom-sound fallback path.
     virtual void playSound(const std::string& filePath,
                            const Vec3& pos,
                            float volume,
                            float pitch,
                            bool isMono) = 0;
+
+    // Play a sound event by name through the game's sound system (the Bedrock
+    // equivalent of the Java mod's level.playLocalSound(soundEvent, ...)).
+    // This is how the original DripSounds plays the vanilla dripstone drip
+    // sounds, matching them exactly.
+    virtual void playEventSound(const std::string& soundEventName,
+                                const Vec3& pos,
+                                float volume,
+                                float pitch,
+                                bool isMono) = 0;
 };
 
 inline float clampf(float v, float lo, float hi) { return std::clamp(v, lo, hi); }

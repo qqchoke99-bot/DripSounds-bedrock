@@ -36,6 +36,15 @@ public:
     void captureSoundEngine(void* soundEngine);
     bool shouldSuppressVanillaSound(const std::string& name, const drip::Vec3& pos);
 
+    // Play a sound event (e.g. the vanilla dripstone drip) through the game's
+    // SoundEngine::play, the Bedrock equivalent of the Java mod's
+    // level.playLocalSound(soundEvent, ...). Calls the original (unhooked)
+    // SoundEngine::play directly so our own drip is never intercepted/suppressed.
+    void dispatchSoundEvent(const std::string& soundEventName,
+                            const drip::Vec3& pos,
+                            float volume,
+                            float pitch);
+
 private:
     GameBridge() = default;
 

@@ -3,18 +3,75 @@
     "category": "ambient",
     "subtitle": "subtitles.waterdripsound.drip_water",
     "sounds": [
-      "waterdripsound:water/drip1",
-      "waterdripsound:water/drip2",
-      "waterdripsound:water/drip3"
+      "waterdripsound:water/drip_water1",
+      "waterdripsound:water/drip_water2",
+      "waterdripsound:water/drip_water3",
+      "waterdripsound:water/drip_water4",
+      "waterdripsound:water/drip_water5",
+      "waterdripsound:water/drip_water6",
+      "waterdripsound:water/drip_water7",
+      "waterdripsound:water/drip_water8",
+      "waterdripsound:water/drip_water9",
+      "waterdripsound:water/drip_water10",
+      "waterdripsound:water/drip_water11",
+      "waterdripsound:water/drip_water12",
+      "waterdripsound:water/drip_water13",
+      "waterdripsound:water/drip_water14",
+      "waterdripsound:water/drip_water15"
     ]
   },
   "drip.lava": {
     "category": "ambient",
     "subtitle": "subtitles.waterdripsound.drip_lava",
     "sounds": [
-      "waterdripsound:lava/drip1",
-      "waterdripsound:lava/drip2",
-      "waterdripsound:lava/drip3"
+      "waterdripsound:lava/drip_lava1",
+      "waterdripsound:lava/drip_lava2",
+      "waterdripsound:lava/drip_lava3",
+      "waterdripsound:lava/drip_lava4",
+      "waterdripsound:lava/drip_lava5",
+      "waterdripsound:lava/drip_lava6"
+    ]
+  },
+  "drip.water_cauldron": {
+    "category": "ambient",
+    "subtitle": "subtitles.waterdripsound.drip_water",
+    "sounds": [
+      "waterdripsound:water_cauldron/drip_water_cauldron1",
+      "waterdripsound:water_cauldron/drip_water_cauldron2",
+      "waterdripsound:water_cauldron/drip_water_cauldron3",
+      "waterdripsound:water_cauldron/drip_water_cauldron4",
+      "waterdripsound:water_cauldron/drip_water_cauldron5",
+      "waterdripsound:water_cauldron/drip_water_cauldron6",
+      "waterdripsound:water_cauldron/drip_water_cauldron7",
+      "waterdripsound:water_cauldron/drip_water_cauldron8"
+    ]
+  },
+  "drip.lava_cauldron": {
+    "category": "ambient",
+    "subtitle": "subtitles.waterdripsound.drip_lava",
+    "sounds": [
+      "waterdripsound:lava_cauldron/drip_lava_cauldron1",
+      "waterdripsound:lava_cauldron/drip_lava_cauldron2",
+      "waterdripsound:lava_cauldron/drip_lava_cauldron3",
+      "waterdripsound:lava_cauldron/drip_lava_cauldron4"
+    ]
+  },
+  "drip.driplets": {
+    "category": "ambient",
+    "subtitle": "subtitles.waterdripsound.drip_water",
+    "sounds": [
+      "waterdripsound:driplets/driplets1",
+      "waterdripsound:driplets/driplets2"
+    ]
+  },
+  "drip.drip": {
+    "category": "ambient",
+    "subtitle": "subtitles.waterdripsound.drip_water",
+    "sounds": [
+      "waterdripsound:drip/drip1",
+      "waterdripsound:drip/drip2",
+      "waterdripsound:drip/drip3",
+      "waterdripsound:drip/drip4"
     ]
   }
 }
