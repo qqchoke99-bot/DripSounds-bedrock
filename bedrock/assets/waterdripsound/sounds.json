@@ -1,0 +1,20 @@
+{
+  "drip.water": {
+    "category": "ambient",
+    "subtitle": "subtitles.waterdripsound.drip_water",
+    "sounds": [
+      "waterdripsound:water/drip1",
+      "waterdripsound:water/drip2",
+      "waterdripsound:water/drip3"
+    ]
+  },
+  "drip.lava": {
+    "category": "ambient",
+    "subtitle": "subtitles.waterdripsound.drip_lava",
+    "sounds": [
+      "waterdripsound:lava/drip1",
+      "waterdripsound:lava/drip2",
+      "waterdripsound:lava/drip3"
+    ]
+  }
+}

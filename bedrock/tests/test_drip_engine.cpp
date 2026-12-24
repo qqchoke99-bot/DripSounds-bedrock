@@ -1,0 +1,305 @@
+// Host test suite for the DripSounds Bedrock drip engine. Validates dripstone
+// detection, drip-chance gating, scan range/count multipliers, the sound
+// registry, and config round-tripping without the game or FMOD.
+#include "drip/DripConfig.hpp"
+#include "drip/DripEngine.hpp"
+#include "drip/DripScanner.hpp"
+#include "drip/SoundRegistry.hpp"
+#include "drip/Types.hpp"
+
+#include <cassert>
+#include <cmath>
+#include <filesystem>
+#include <iostream>
+#include <random>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace {
+
+int gFailures = 0;
+
+void check(bool cond, const std::string& msg) {
+    if (!cond) {
+        std::cerr << "FAIL: " << msg << "\n";
+        ++gFailures;
+    } else {
+        std::cout << "ok  : " << msg << "\n";
+    }
+}
+
+// A mock world: a map of BlockPos -> block id. Everything else is air.
+struct MockWorld : drip::WorldView {
+    std::unordered_map<std::uint64_t, std::string> blocks;
+
+    drip::BlockSnapshot getBlock(const drip::BlockPos& pos) const override {
+        drip::BlockSnapshot snap;
+        snap.id = "minecraft:air";
+        snap.isAir = true;
+        auto it = blocks.find(pos.x * 73856093u ^ pos.y * 19349663u ^ pos.z * 83492791u);
+        // Use a simple pack to avoid collisions in tests.
+        std::uint64_t key = (static_cast<std::uint64_t>(pos.x + 1024) << 32) |
+                            (static_cast<std::uint64_t>(pos.y + 1024) << 16) |
+                            static_cast<std::uint64_t>(pos.z + 1024);
+        it = blocks.find(key);
+        if (it == blocks.end()) return snap;
+        snap.id = it->second;
+        snap.isAir = false;
+        if (snap.id == "minecraft:water" || snap.id == "minecraft:flowing_water") {
+            snap.isWater = true;
+            snap.isLiquid = true;
+        } else if (snap.id == "minecraft:lava" || snap.id == "minecraft:flowing_lava") {
+            snap.isLava = true;
+            snap.isLiquid = true;
+        } else {
+            snap.isSolidBlocking = true;
+        }
+        return snap;
+    }
+
+    std::uint64_t getGameTick() const override { return 0; }
+};
+
+std::uint64_t pack(int x, int y, int z) {
+    return (static_cast<std::uint64_t>(x + 1024) << 32) |
+           (static_cast<std::uint64_t>(y + 1024) << 16) |
+           static_cast<std::uint64_t>(z + 1024);
+}
+
+void testDripstoneDetection() {
+    check(drip::DripScanner::isDripstone({"minecraft:dripstone_block", true, false, false, false, false, false}),
+          "recognizes minecraft:dripstone_block");
+    check(drip::DripScanner::isDripstone({"minecraft:some_dripstone_variant", true, false, false, false, false, false}),
+          "recognizes ids containing dripstone");
+    check(!drip::DripScanner::isDripstone({"minecraft:stone", true, false, false, false, false, false}),
+          "ignores non-dripstone blocks");
+}
+
+void testWaterDripDetected() {
+    MockWorld world;
+    // A dense field of dripstone+water around the player so random sampling
+    // reliably hits (a single block in a 33^3 volume is rarely sampled, which
+    // is faithful to Java but flaky for a deterministic test).
+    for (int x = -3; x <= 3; ++x) {
+        for (int z = -3; z <= 3; ++z) {
+            world.blocks[pack(x, 64, z)] = "minecraft:dripstone_block";
+            world.blocks[pack(x, 65, z)] = "minecraft:water";
+        }
+    }
+
+    drip::DripConfig config;
+    config.dripChance = 1; // always drip
+    config.blockAnimateRangeMultiplier = 1.0;
+    config.blockAnimateCountMultiplier = 1.0;
+
+    drip::DripScanner scanner;
+    std::mt19937 rng(12345);
+    drip::Vec3 feet(0.5f, 64.0f, 0.5f);
+
+    // Run several ticks; with dripChance=1 every hit should produce a water drip.
+    bool foundWater = false;
+    for (int i = 0; i < 5; ++i) {
+        auto events = scanner.scan(world, feet, config, rng);
+        for (const auto& e : events) {
+            if (e.kind == drip::DripKind::Water) foundWater = true;
+        }
+    }
+    check(foundWater, "water dripstone with water above produces water drip events");
+}
+
+void testLavaDripNeedsNonLavaBelow() {
+    MockWorld world;
+    for (int x = -3; x <= 3; ++x) {
+        for (int z = -3; z <= 3; ++z) {
+            world.blocks[pack(x, 64, z)] = "minecraft:dripstone_block";
+            world.blocks[pack(x, 65, z)] = "minecraft:lava";
+            world.blocks[pack(x, 63, z)] = "minecraft:stone"; // solid below -> drip sounds
+        }
+    }
+
+    drip::DripConfig config;
+    config.dripChance = 1;
+
+    drip::DripScanner scanner;
+    std::mt19937 rng(7);
+    drip::Vec3 feet(0.5f, 64.0f, 0.5f);
+
+    bool foundLava = false;
+    for (int i = 0; i < 5; ++i) {
+        auto events = scanner.scan(world, feet, config, rng);
+        for (const auto& e : events) {
+            if (e.kind == drip::DripKind::Lava) foundLava = true;
+        }
+    }
+    check(foundLava, "lava dripstone over solid produces lava drip events");
+
+    // Lava over lava should NOT drip (matches MixinFallAndLandParticle).
+    MockWorld world2;
+    for (int x = -3; x <= 3; ++x) {
+        for (int z = -3; z <= 3; ++z) {
+            world2.blocks[pack(x, 64, z)] = "minecraft:dripstone_block";
+            world2.blocks[pack(x, 65, z)] = "minecraft:lava";
+            world2.blocks[pack(x, 63, z)] = "minecraft:lava";
+        }
+    }
+
+    bool foundLava2 = false;
+    for (int i = 0; i < 5; ++i) {
+        auto events = scanner.scan(world2, feet, config, rng);
+        for (const auto& e : events) {
+            if (e.kind == drip::DripKind::Lava) foundLava2 = true;
+        }
+    }
+    check(!foundLava2, "lava dripstone over lava does NOT drip");
+}
+
+void testDripChanceGating() {
+    MockWorld world;
+    // A wall of dripstone+water so many samples hit.
+    for (int x = -8; x <= 8; ++x) {
+        for (int z = -8; z <= 8; ++z) {
+            world.blocks[pack(x, 64, z)] = "minecraft:dripstone_block";
+            world.blocks[pack(x, 65, z)] = "minecraft:water";
+        }
+    }
+
+    drip::DripConfig config;
+    config.dripChance = 100; // very rare (1/100)
+    config.blockAnimateRangeMultiplier = 1.0;
+    config.blockAnimateCountMultiplier = 1.0;
+
+    drip::DripScanner scanner;
+    std::mt19937 rng(999);
+    drip::Vec3 feet(0.5f, 64.0f, 0.5f);
+
+    int totalDrips = 0;
+    for (int i = 0; i < 200; ++i) {
+        auto events = scanner.scan(world, feet, config, rng);
+        totalDrips += static_cast<int>(events.size());
+    }
+    // With 1/100 chance and hundreds of dripstone hits per tick, we should still
+    // see some drips, but far fewer than the number of dripstone blocks.
+    check(totalDrips > 0 && totalDrips < 200 * 17 * 17,
+          "dripChance=100 produces rare drips (got " + std::to_string(totalDrips) + ")");
+}
+
+void testRangeMultiplier() {
+    MockWorld world;
+    // A dense wall of dripstone+water at x=40 (outside the default 16-block
+    // range, inside the 64-block 4x range). Spanning the full z-range makes it
+    // reliably hit when in range despite the large sampled volume.
+    for (int z = -64; z <= 64; ++z) {
+        world.blocks[pack(40, 64, z)] = "minecraft:dripstone_block";
+        world.blocks[pack(40, 65, z)] = "minecraft:water";
+    }
+
+    drip::DripConfig config;
+    config.dripChance = 1;
+    config.blockAnimateRangeMultiplier = 1.0; // 16 blocks -> should NOT reach x=40
+
+    drip::DripScanner scanner;
+    std::mt19937 rng(5);
+    drip::Vec3 feet(0.5f, 64.0f, 0.5f);
+
+    bool foundDefault = false;
+    for (int i = 0; i < 20; ++i) {
+        auto events = scanner.scan(world, feet, config, rng);
+        for (const auto& e : events) if (e.kind == drip::DripKind::Water) foundDefault = true;
+    }
+    check(!foundDefault, "default range does not reach a dripstone 40 blocks away");
+
+    config.blockAnimateRangeMultiplier = 4.0; // 64 blocks -> should reach x=40
+    bool foundWide = false;
+    for (int i = 0; i < 50; ++i) {
+        auto events = scanner.scan(world, feet, config, rng);
+        for (const auto& e : events) if (e.kind == drip::DripKind::Water) foundWide = true;
+    }
+    check(foundWide, "4x range reaches a dripstone 40 blocks away");
+}
+
+void testCountMultiplier() {
+    MockWorld world;
+    for (int x = -8; x <= 8; ++x) {
+        for (int z = -8; z <= 8; ++z) {
+            world.blocks[pack(x, 64, z)] = "minecraft:dripstone_block";
+            world.blocks[pack(x, 65, z)] = "minecraft:water";
+        }
+    }
+
+    drip::DripConfig config;
+    config.dripChance = 1;
+    config.blockAnimateRangeMultiplier = 1.0;
+    config.blockAnimateCountMultiplier = 0.0; // no samples
+
+    drip::DripScanner scanner;
+    std::mt19937 rng(3);
+    drip::Vec3 feet(0.5f, 64.0f, 0.5f);
+
+    auto events0 = scanner.scan(world, feet, config, rng);
+    check(events0.empty(), "count multiplier 0 produces no drips");
+
+    config.blockAnimateCountMultiplier = 1.0;
+    auto events1 = scanner.scan(world, feet, config, rng);
+    check(!events1.empty(), "count multiplier 1 produces drips");
+}
+
+void testSoundRegistry() {
+    drip::SoundRegistry registry;
+    const std::filesystem::path root =
+        std::filesystem::current_path() / "assets" / "waterdripsound";
+    bool ok = registry.loadFromFile(root / "sounds.json", root / "sounds", "waterdripsound");
+    check(ok, "sounds.json loads");
+    check(registry.hasEvent("drip.water"), "drip.water event present");
+    check(registry.hasEvent("drip.lava"), "drip.lava event present");
+
+    std::mt19937 rng(11);
+    const drip::SoundVariant* water = registry.pickRandom("drip.water", rng);
+    const drip::SoundVariant* lava = registry.pickRandom("drip.lava", rng);
+    check(water != nullptr && !water->filePath.empty(), "water variant resolves to a file");
+    check(lava != nullptr && !lava->filePath.empty(), "lava variant resolves to a file");
+    check(std::filesystem::exists(water->filePath), "water variant file exists on disk");
+    check(std::filesystem::exists(lava->filePath), "lava variant file exists on disk");
+}
+
+void testConfigDefaults() {
+    drip::DripConfig config;
+    check(config.enabled, "config enabled defaults to true");
+    check(std::abs(config.volume - 0.3) < 1e-9, "config volume defaults to 0.3");
+    check(config.dripChance == 10, "config dripChance defaults to 10");
+    check(config.useDripstoneSounds, "config useDripstoneSounds defaults to true");
+    check(config.soundCategory == "ambient", "config soundCategory defaults to ambient");
+    check(std::abs(config.blockAnimateRangeMultiplier - 1.0) < 1e-9, "range multiplier defaults to 1.0");
+    check(std::abs(config.blockAnimateCountMultiplier - 1.0) < 1e-9, "count multiplier defaults to 1.0");
+    check(config.isActive(), "config is active by default");
+}
+
+void testEngineReset() {
+    drip::DripEngine engine;
+    engine.reset();
+    // After reset, no recent drips near origin.
+    check(!engine.hasRecentDripNear({0.0f, 0.0f, 0.0f}), "engine reports no drips after reset");
+}
+
+} // namespace
+
+int main() {
+    std::cout << "Running DripSounds engine tests...\n";
+    testDripstoneDetection();
+    testWaterDripDetected();
+    testLavaDripNeedsNonLavaBelow();
+    testDripChanceGating();
+    testRangeMultiplier();
+    testCountMultiplier();
+    testSoundRegistry();
+    testConfigDefaults();
+    testEngineReset();
+
+    if (gFailures == 0) {
+        std::cout << "\nAll tests passed.\n";
+        return 0;
+    }
+    std::cerr << "\n" << gFailures << " test(s) failed.\n";
+    return 1;
+}
