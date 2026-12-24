@@ -19,11 +19,13 @@ struct DripConfig {
     // drip randomization (Java default true).
     bool useDripstoneSounds = true;
 
-    // When true (default), play the vanilla dripstone drip sound events
-    // (minecraft:pointed_dripstone_drip_water / _lava), exactly like the
-    // original Java mod — matching its drop sound. When false, play custom
-    // sound files from assets/waterdripsound/sounds.json instead.
-    bool useVanillaDripSound = true;
+    // When true, play the vanilla dripstone drip sound events
+    // (minecraft:pointed_dripstone_drip_water / _lava), matching the original
+    // Java mod's SoundEvents.POINTED_DRIPSTONE_DRIP_WATER/LAVA. When false
+    // (default), play the bundled real DripSounds audio (FSB FMOD Studio Banks
+    // from assets/waterdripsound/sounds) via FMOD — the actual original-mod
+    // audio, which is the truest match to the original mod's drop sound.
+    bool useVanillaDripSound = false;
 
     // Sound category string (Java default "ambient"). One of:
     // master, music, records, blocks, players, voices, ambient.

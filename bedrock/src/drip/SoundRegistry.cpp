@@ -34,8 +34,10 @@ std::filesystem::path resolveSoundPath(const std::filesystem::path& root,
     std::filesystem::path direct = root / rel;
     if (std::filesystem::exists(direct)) return direct;
 
-    // Try with audio extensions appended.
-    for (const char* ext : {".wav", ".ogg", ".mp3"}) {
+    // Try with audio extensions appended. FSB (FMOD Studio Bank) is the
+    // format the bundled DripSounds audio ships in; FMOD's core API
+    // (FMOD_System_CreateSound) loads FSB directly from the file path.
+    for (const char* ext : {".fsb", ".wav", ".ogg", ".mp3"}) {
         std::filesystem::path withExt = direct;
         if (withExt.extension().empty()) {
             withExt += ext;

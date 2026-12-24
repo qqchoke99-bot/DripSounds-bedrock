@@ -41,14 +41,17 @@ bool Runtime::load(pl::mod::ModContext& context) {
     }
 
     engine_.configure(ConfigManager::get().config());
-    // Custom sound files are only needed for the optional useVanillaDripSound =
-    // false path. By default we play the vanilla dripstone drip sound events, so
-    // a missing/empty sounds.json is non-fatal.
+    // Load the bundled real DripSounds audio (FSB FMOD Studio Banks). By
+    // default the engine plays these custom files via FMOD — the actual
+    // original-mod audio, the truest match to the original drop sound. The
+    // optional useVanillaDripSound = true path falls back to the vanilla
+    // dripstone drip sound events, so a missing/empty sounds.json is non-fatal
+    // (vanilla mode does not need sound files).
     if (!engine_.loadSounds(resourceRoot)) {
-        logger.info("No custom drip sound assets found at {} (vanilla drip "
-                    "sound mode will be used)", resourceRoot.string());
+        logger.info("No custom DripSounds sound assets found at {} (vanilla drip "
+                    "sound fallback will be used)", resourceRoot.string());
     } else {
-        logger.info("Loaded custom DripSounds sound resources from {}", resourceRoot.string());
+        logger.info("Loaded DripSounds audio resources from {}", resourceRoot.string());
     }
 
     ConfigManager::get().registerMenu();

@@ -79,11 +79,12 @@ void DripEngine::playDrip(const DripEvent& event) {
 
     // Route through the injected audio backend, 3D-positioned at the dripstone.
     //
-    // By default (useVanillaDripSound) we play the vanilla dripstone drip sound
-    // event, exactly like the original Java mod (which calls
-    // level.playLocalSound with SoundEvents.POINTED_DRIPSTONE_DRIP_WATER/LAVA).
-    // This guarantees the drop sound matches the original mod. The optional
-    // custom-file path (useVanillaDripSound = false) plays bundled assets instead.
+    // By default (useVanillaDripSound = false) we play the bundled real
+    // DripSounds audio (FSB FMOD Studio Banks) via FMOD - the actual
+    // original-mod audio, the truest match to the original drop sound. The
+    // optional useVanillaDripSound = true path plays the vanilla dripstone drip
+    // sound events instead (minecraft:pointed_dripstone_drip_water/_lava),
+    // matching the original Java mod's SoundEvents.POINTED_DRIPSTONE_DRIP_*.
     if (audioBackend_) {
         if (config_.useVanillaDripSound) {
             audioBackend_->playEventSound(

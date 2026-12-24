@@ -288,7 +288,7 @@ void testConfigDefaults() {
     check(std::abs(config.volume - 0.3) < 1e-9, "config volume defaults to 0.3");
     check(config.dripChance == 10, "config dripChance defaults to 10");
     check(config.useDripstoneSounds, "config useDripstoneSounds defaults to true");
-    check(config.useVanillaDripSound, "config useVanillaDripSound defaults to true");
+    check(config.useVanillaDripSound == false, "config useVanillaDripSound defaults to false (real FSB audio)");
     check(config.soundCategory == "ambient", "config soundCategory defaults to ambient");
     check(std::abs(config.blockAnimateRangeMultiplier - 1.0) < 1e-9, "range multiplier defaults to 1.0");
     check(std::abs(config.blockAnimateCountMultiplier - 1.0) < 1e-9, "count multiplier defaults to 1.0");
@@ -308,7 +308,7 @@ void testVanillaDropSound() {
     drip::DripConfig config;
     config.dripChance = 1;
     config.volume = 1.0;
-    config.useVanillaDripSound = true; // default: play vanilla drip events
+    config.useVanillaDripSound = true; // vanilla-event fallback mode
 
     MockAudioBackend backend;
     drip::DripEngine engine;
@@ -329,7 +329,8 @@ void testVanillaDropSound() {
     check(playedVanillaWater, "vanilla mode dispatches minecraft:pointed_dripstone_drip_water");
     check(backend.playedFiles.empty(), "vanilla mode does not play custom files");
 
-    // Now flip to custom-file mode and verify it plays files instead.
+    // Now flip to custom-file mode (the default) and verify it plays the real
+    // DripSounds FSB audio via FMOD instead of vanilla events.
     config.useVanillaDripSound = false;
     MockAudioBackend backend2;
     drip::DripEngine engine2;
@@ -341,6 +342,11 @@ void testVanillaDropSound() {
     }
     check(backend2.playedEvents.empty(), "custom mode does not dispatch vanilla events");
     check(!backend2.playedFiles.empty(), "custom mode plays custom sound files");
+    bool playedFsb = false;
+    for (const auto& f : backend2.playedFiles) {
+        if (f.size() >= 4 && f.compare(f.size() - 4, 4, ".fsb") == 0) playedFsb = true;
+    }
+    check(playedFsb, "custom mode plays FSB (FMOD Studio Bank) audio files");
 }
 
 void testEngineReset() {

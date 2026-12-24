@@ -159,7 +159,7 @@ void ConfigManager::registerMenu() {
                 std::to_string(config_.dripChance), "1", "100")
         .config("useDripstoneSounds", "Vanilla Drip Randomization", pl::modmenu::ConfigType::Toggle,
                 config_.useDripstoneSounds ? "true" : "false")
-        .config("useVanillaDripSound", "Vanilla Drop Sound", pl::modmenu::ConfigType::Toggle,
+        .config("useVanillaDripSound", "Vanilla Drop Sound (Fallback)", pl::modmenu::ConfigType::Toggle,
                 config_.useVanillaDripSound ? "true" : "false")
         .config("soundCategory", "Sound Category", pl::modmenu::ConfigType::Text,
                 categoryToStr(config_.soundCategory))
@@ -205,8 +205,8 @@ void ConfigManager::registerMenu() {
     });
     schema.node(ConfigNodeV2{
         .id = "useVanillaDripSound", .key = "useVanillaDripSound", .category = "general",
-        .title = "Vanilla Drop Sound",
-        .description = "Play the vanilla dripstone drip sounds, matching the original DripSounds mod. Off uses custom sound files.",
+        .title = "Vanilla Drop Sound (Fallback)",
+        .description = "Play the vanilla dripstone drip sounds instead of the bundled DripSounds audio. Off (default) plays the real original-mod FSB audio.",
         .type = ConfigControlTypeV2::Toggle,
         .defaultValue = config_.useVanillaDripSound ? "true" : "false",
     });
