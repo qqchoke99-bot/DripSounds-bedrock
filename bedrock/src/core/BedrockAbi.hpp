@@ -2,8 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
-#include <string>
 
 namespace drip::core {
 
@@ -36,12 +34,6 @@ struct BedrockOffsets {
     std::size_t BlockType_mNameInfo = 0x88;
     std::size_t NameInfo_mFullName = 0x40;
     std::size_t HashedString_mString = 0x8;
-    std::size_t HashedString_mVariantIndex = 0x20;
-    bool variantHashedString = false;
-
-    std::size_t ActorDefId_stride = 0x88;
-    std::size_t ActorDefId_mFullName = 0x48;
-    std::size_t ActorDefId_mCanonicName = 0x60;
 
     std::size_t ItemStack_mItemCounter = 0x8;
     std::size_t ItemStack_mCount = 0x22;
@@ -70,35 +62,6 @@ inline const char* abiName(BedrockAbi abi) {
         case BedrockAbi::Unknown:
         default: return "unknown";
     }
-}
-
-inline std::string readHashedString(const void* hashedStringPtr, const BedrockOffsets& off) {
-    if (!hashedStringPtr) return {};
-    const auto* base = reinterpret_cast<const std::byte*>(hashedStringPtr);
-
-    if (!off.variantHashedString) {
-        const auto* str = reinterpret_cast<const std::string*>(base + off.HashedString_mString);
-        return (str && !str->empty()) ? *str : std::string{};
-    }
-
-    std::uint32_t tag = 0;
-    std::memcpy(&tag, base + off.HashedString_mVariantIndex, sizeof(tag));
-
-    if (tag == 0u || tag == 2u) {
-        const auto* str = reinterpret_cast<const std::string*>(base + off.HashedString_mString);
-        return (str && !str->empty()) ? *str : std::string{};
-    }
-    if (tag == 1u || tag == 3u) {
-        const char* ptr = nullptr;
-        std::size_t len = 0;
-        std::memcpy(&ptr, base + off.HashedString_mString, sizeof(ptr));
-        std::memcpy(&len, base + off.HashedString_mString + sizeof(ptr), sizeof(len));
-        if (ptr && len > 0 && len < 4096) {
-            return std::string(ptr, len);
-        }
-        return {};
-    }
-    return {};
 }
 
 } // namespace drip::core

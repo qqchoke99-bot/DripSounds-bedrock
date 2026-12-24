@@ -203,10 +203,14 @@ std::string readBlockId(const void* blockPtr) {
     const auto& o = off();
     const void* blockType = readMem<const void*>(blockPtr, o.Block_mBlockType);
     if (!blockType) return "minecraft:air";
-    const void* fullNameHs =
-        reinterpret_cast<const std::byte*>(blockType) + o.BlockType_mNameInfo + o.NameInfo_mFullName;
-    std::string id = readHashedString(fullNameHs, o);
-    return id.empty() ? std::string("minecraft:air") : id;
+    // Direct std::string* cast at BlockType_mNameInfo + NameInfo_mFullName + HashedString_mString.
+    // This matches the verified Presence Footsteps 1.26.62.1 reference exactly —
+    // no variant HashedString handling is needed for block name lookups on 26.62.
+    const auto* nameStr = reinterpret_cast<const std::string*>(
+        reinterpret_cast<const std::byte*>(blockType) +
+        o.BlockType_mNameInfo + o.NameInfo_mFullName + o.HashedString_mString);
+    if (!nameStr || nameStr->empty()) return "minecraft:air";
+    return *nameStr;
 }
 
 bool isBlockSolidBlocking(const void* blockPtr) {
@@ -228,7 +232,7 @@ void populateBlockFlags(drip::BlockSnapshot& snap) {
     snap.isWater = (id == "minecraft:water" || id == "minecraft:flowing_water");
     snap.isLava = (id == "minecraft:lava" || id == "minecraft:flowing_lava");
     snap.isLiquid = snap.isWater || snap.isLava;
-    snap.isSolidBlocking = snap.isSolidBlocking;
+    // isSolidBlocking was already set by isBlockSolidBlocking() before this call.
 }
 
 class BedrockWorldView final : public drip::WorldView {

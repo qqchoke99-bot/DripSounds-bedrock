@@ -151,11 +151,14 @@ bool ResolvedSignatures::resolveAll() {
         "? ? ? D1 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 56 D0 3B D5 ? ? ? F9 ? ? ? F9 ? ? ? B9 ? ? ? 79 1F 01 09 6B ? ? ? 54 ? ? ? 79 F3 03 00 AA 1F 01 09 6B ? ? ? 54 E0 03 00 91";
     static const std::string kSigItemStackBaseGetRawNameId62 =
         "? ? ? A9 ? ? ? A9 FD 03 00 91 F3 03 08 AA ? ? ? F9 ? ? ? A9 ? ? ? F9 ? ? ? B4 ? ? ? F9";
-    static const std::string kSigSoundEnginePlay =
-        "? ? ? D1 E9 23 ? 6D FD 7B ? A9 ? ? ? ? F6 57 ? A9 F4 4F ? A9 FD 43 ? 91 56 D0 3B D5 28 40 20 1E 09 40 20 1E C8 16 40 F9 F3 03 04 AA F4 03 03 AA";
-    static const std::string kSigSoundEnginePlayOptions =
-        "FF 83 01 D1 E8 13 00 FD FD 7B 03 A9 F6 57 04 A9 F4 4F 05 A9 FD C3 00 91 56 D0 3B D5 C8 16 40 F9 E8 0F 00 F9 ? ? ? 39 E8 00 00 36 00 00 80 92 C8 16 40 F9 E9 0F 40 F9 1F 01 09 EB";
 
+    // NOTE: The SoundEngine (11SoundEngine) is resolved ONLY via RTTI vtable
+    // resolution (resolveVtableSlotsExact below), never via byte-signature scan.
+    // Signature patterns for SoundEngine::play / play(PlaySoundOptions) are
+    // version-specific and unstable; scanning for them on a 26.62 binary with
+    // 26.70 patterns causes false matches and hooks installed at wrong
+    // addresses -> memory corruption -> SIGABRT. This matches the verified
+    // Presence Footsteps 1.26.62.1 reference exactly.
     const std::vector<std::string> batch{
         kSigNormalTick,
         kSigLevelInit62,
@@ -164,8 +167,6 @@ bool ResolvedSignatures::resolveAll() {
         kSigClientInstanceGetLocalPlayer,
         kSigBlockSourceGetBlock,
         kSigItemStackBaseGetRawNameId62,
-        kSigSoundEnginePlay,
-        kSigSoundEnginePlayOptions,
     };
 
     auto resolved = pl::memory::resolveSignatures(batch, kModule);
@@ -181,13 +182,22 @@ bool ResolvedSignatures::resolveAll() {
     clientInstanceGetLocalPlayer = get(kSigClientInstanceGetLocalPlayer);
     blockSourceGetBlock = get(kSigBlockSourceGetBlock);
 
-    // Resolve the SoundEngine RTTI vtable (used by the audio hooks).
+    // Resolve the SoundEngine RTTI vtable slots (play at slot 2, play(PlaySoundOptions) at slot 3).
+    // This is the ONLY way the SoundEngine is resolved — matching the verified
+    // Presence Footsteps 1.26.62.1 reference. Byte-signature scanning for
+    // SoundEngine methods is version-specific and causes false matches on
+    // mismatched builds, leading to hooks at wrong addresses and SIGABRT.
     uintptr_t rttiPlay = 0;
     uintptr_t rttiPlayOptions = 0;
-    resolveVtableSlotsExact("11SoundEngine", rttiPlay, rttiPlayOptions);
-
-    soundEnginePlay = rttiPlay;
-    soundEnginePlayOptions = rttiPlayOptions;
+    if (!resolveVtableSlotsExact("11SoundEngine", rttiPlay, rttiPlayOptions)) {
+        // Fallback to the preloader's vtable function resolver if our exact
+        // resolver fails (same fallback chain as the PF62 reference).
+        soundEnginePlay = pl::memory::resolveVtableFunction("11SoundEngine", 2, kModule);
+        soundEnginePlayOptions = pl::memory::resolveVtableFunction("11SoundEngine", 3, kModule);
+    } else {
+        soundEnginePlay = rttiPlay;
+        soundEnginePlayOptions = rttiPlayOptions;
+    }
 
     // This port targets ONLY Bedrock 1.26.62.1 (explicitly NOT 26.70). The ABI
     // is fixed at 26.62; there is no 26.70 fallback. (Previously a failed RTTI
