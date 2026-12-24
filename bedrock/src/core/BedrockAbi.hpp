@@ -9,12 +9,12 @@ namespace drip::core {
 
 // This port targets Minecraft Bedrock 1.26.62.1 (arm64-v8a) for LeviLauncher.
 // Offsets below are the verified 1.26.62.1 libminecraftpe.so layout reused from
-// the Presence Footsteps Bedrock port. Only V1_26_62 is supported; the struct
-// is kept ABI-aware so future 26.7x targets can add a second table.
+// the Presence Footsteps Bedrock port. ONLY 1.26.62 is supported — the target
+// is explicitly 26.62, NOT 26.70. Do not add a 26.70 variant: mis-detecting the
+// ABI applies the wrong offsets and corrupts memory (native SIGABRT crash).
 enum class BedrockAbi {
     Unknown = 0,
     V1_26_62 = 1,
-    V1_26_70 = 2,
 };
 
 struct BedrockOffsets {
@@ -41,7 +41,7 @@ struct BedrockOffsets {
 
     std::size_t ActorDefId_stride = 0x88;
     std::size_t ActorDefId_mFullName = 0x48;
-    std::size_t ActorDefId_mCanonicalName = 0x60;
+    std::size_t ActorDefId_mCanonicName = 0x60;
 
     std::size_t ItemStack_mItemCounter = 0x8;
     std::size_t ItemStack_mCount = 0x22;
@@ -55,61 +55,18 @@ struct BedrockOffsets {
 
 inline constexpr BedrockOffsets kOffsets_26_62{};
 
-inline constexpr BedrockOffsets kOffsets_26_70{
-    /*Actor_mEntityContext*/ 0x8,
-    /*Actor_mDimension*/ 0x1E0,
-    /*Actor_mLevel*/ 0x1F0,
-    /*Actor_mCategories*/ 0x228,
-    /*Actor_mStateVectorComponent*/ 0x230,
-    /*Actor_mAABBShapeComponent*/ 0x238,
-    /*Actor_mActorRotationComponent*/ 0x240,
-
-    /*Level_mActorManager*/ 0x470,
-    /*Dimension_mBlockSource*/ 208,
-    /*Dimension_mWeather*/ 0x1B8,
-    /*Biome_mHash*/ 400,
-
-    /*Block_mBlockType*/ 0x68,
-    /*Block_mIsSolidBlocking*/ 0x71,
-    /*BlockType_mNameInfo*/ 0x88,
-    /*NameInfo_mFullName*/ 0x48,
-    /*HashedString_mString*/ 0x8,
-    /*HashedString_mVariantIndex*/ 0x20,
-    /*variantHashedString*/ true,
-
-    /*ActorDefId_stride*/ 0x90,
-    /*ActorDefId_mFullName*/ 0x48,
-    /*ActorDefId_mCanonicalName*/ 0x60,
-
-    /*ItemStack_mItemCounter*/ 0x8,
-    /*ItemStack_mCount*/ 0x22,
-    /*ItemStack_mValid*/ 0x23,
-
-    /*VTable_BlockSource_getBlock*/ 2,
-    /*VTable_BlockSource_getExtraBlock*/ 5,
-    /*VTable_BlockSource_getLiquidBlock*/ 6,
-    /*VTable_Container_getItem*/ 8,
-};
-
 inline constexpr const BedrockOffsets& offsetsForAbi(BedrockAbi abi) {
     switch (abi) {
-        case BedrockAbi::V1_26_70:
-            return kOffsets_26_70;
         case BedrockAbi::V1_26_62:
         case BedrockAbi::Unknown:
         default:
-#ifdef DRIP_TARGET_26_70
-            return kOffsets_26_70;
-#else
             return kOffsets_26_62;
-#endif
     }
 }
 
 inline const char* abiName(BedrockAbi abi) {
     switch (abi) {
         case BedrockAbi::V1_26_62: return "1.26.62";
-        case BedrockAbi::V1_26_70: return "26.70";
         case BedrockAbi::Unknown:
         default: return "unknown";
     }
