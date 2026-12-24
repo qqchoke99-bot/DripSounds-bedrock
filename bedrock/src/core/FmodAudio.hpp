@@ -27,6 +27,15 @@ public:
                    float pitch,
                    bool isMono) override;
 
+    // Event-based playback is handled by SoundEngineBackend (which routes
+    // through the game's SoundEngine). FMOD only plays files, so this is a
+    // no-op here.
+    void playEventSound(const std::string& /*soundEventName*/,
+                        const drip::Vec3& /*pos*/,
+                        float /*volume*/,
+                        float /*pitch*/,
+                        bool /*isMono*/) override {}
+
     bool playSoundWithResult(const std::string& filePath,
                              const drip::Vec3& pos,
                              float volume,

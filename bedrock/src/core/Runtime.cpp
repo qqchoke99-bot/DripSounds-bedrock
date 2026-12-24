@@ -3,11 +3,18 @@
 #include "core/FmodAudio.hpp"
 #include "core/GameBridge.hpp"
 #include "core/Signatures.hpp"
+#include "core/SoundEngineBackend.hpp"
 #include "core/Version.hpp"
 
 #include <filesystem>
 
 namespace drip::core {
+
+namespace {
+// Combined backend: vanilla drip events via the game's SoundEngine, custom
+// sound files via FMOD (used only when useVanillaDripSound is disabled).
+SoundEngineBackend gSoundEngineBackend;
+} // namespace
 
 Runtime& Runtime::get() {
     static Runtime instance;
@@ -34,11 +41,15 @@ bool Runtime::load(pl::mod::ModContext& context) {
     }
 
     engine_.configure(ConfigManager::get().config());
+    // Custom sound files are only needed for the optional useVanillaDripSound =
+    // false path. By default we play the vanilla dripstone drip sound events, so
+    // a missing/empty sounds.json is non-fatal.
     if (!engine_.loadSounds(resourceRoot)) {
-        logger.error("Failed to load DripSounds sound resources from {}", resourceRoot.string());
-        return false;
+        logger.info("No custom drip sound assets found at {} (vanilla drip "
+                    "sound mode will be used)", resourceRoot.string());
+    } else {
+        logger.info("Loaded custom DripSounds sound resources from {}", resourceRoot.string());
     }
-    logger.info("Loaded DripSounds sound resources from {}", resourceRoot.string());
 
     ConfigManager::get().registerMenu();
     loaded_ = true;
@@ -62,7 +73,7 @@ bool Runtime::enable(pl::mod::ModContext& context) {
 
     // Keep the engine config in sync with the (possibly edited) config file.
     engine_.configure(ConfigManager::get().config());
-    engine_.setAudioBackend(&FmodAudioBackend::get());
+    engine_.setAudioBackend(&gSoundEngineBackend);
 
     bool ok = GameBridge::get().installHooks(
         sigs,

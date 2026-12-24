@@ -19,6 +19,12 @@ struct DripConfig {
     // drip randomization (Java default true).
     bool useDripstoneSounds = true;
 
+    // When true (default), play the vanilla dripstone drip sound events
+    // (minecraft:pointed_dripstone_drip_water / _lava), exactly like the
+    // original Java mod — matching its drop sound. When false, play custom
+    // sound files from assets/waterdripsound/sounds.json instead.
+    bool useVanillaDripSound = true;
+
     // Sound category string (Java default "ambient"). One of:
     // master, music, records, blocks, players, voices, ambient.
     std::string soundCategory = "ambient";

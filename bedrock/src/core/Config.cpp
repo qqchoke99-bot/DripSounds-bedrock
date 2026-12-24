@@ -80,6 +80,7 @@ void ConfigManager::load() {
 
     readBool("enabled", config_.enabled);
     readBool("useDripstoneSounds", config_.useDripstoneSounds);
+    readBool("useVanillaDripSound", config_.useVanillaDripSound);
 
     if (j.contains("volume") && j["volume"].is_number()) {
         config_.volume = std::clamp(j["volume"].get<double>(), 0.0, 1.0);
@@ -107,6 +108,7 @@ void ConfigManager::save() const {
         {"volume", config_.volume},
         {"dripChance", config_.dripChance},
         {"useDripstoneSounds", config_.useDripstoneSounds},
+        {"useVanillaDripSound", config_.useVanillaDripSound},
         {"soundCategory", config_.soundCategory},
         {"blockAnimateRangeMultiplier", config_.blockAnimateRangeMultiplier},
         {"blockAnimateCountMultiplier", config_.blockAnimateCountMultiplier},
@@ -122,6 +124,7 @@ bool ConfigManager::applyKeyValue(std::string_view key, std::string_view value) 
     else if (key == "volume") config_.volume = percentToVolume(parseIntClamped(value, 0, 100, volumeToPercent(config_.volume)));
     else if (key == "dripChance") config_.dripChance = parseIntClamped(value, 1, 100, config_.dripChance);
     else if (key == "useDripstoneSounds") config_.useDripstoneSounds = parseBool(value);
+    else if (key == "useVanillaDripSound") config_.useVanillaDripSound = parseBool(value);
     else if (key == "soundCategory") config_.soundCategory = std::string(value);
     else if (key == "blockAnimateRangeMultiplier")
         config_.blockAnimateRangeMultiplier = parseDoubleClamped(value, 0.25, 4.0, config_.blockAnimateRangeMultiplier);
@@ -156,6 +159,8 @@ void ConfigManager::registerMenu() {
                 std::to_string(config_.dripChance), "1", "100")
         .config("useDripstoneSounds", "Vanilla Drip Randomization", pl::modmenu::ConfigType::Toggle,
                 config_.useDripstoneSounds ? "true" : "false")
+        .config("useVanillaDripSound", "Vanilla Drop Sound", pl::modmenu::ConfigType::Toggle,
+                config_.useVanillaDripSound ? "true" : "false")
         .config("soundCategory", "Sound Category", pl::modmenu::ConfigType::Text,
                 categoryToStr(config_.soundCategory))
         .config("blockAnimateRangeMultiplier", "Dripstone Range Multiplier", pl::modmenu::ConfigType::Text,
@@ -197,6 +202,13 @@ void ConfigManager::registerMenu() {
         .title = "Vanilla Drip Randomization", .description = "Scale volume by rand*0.7+0.3, matching vanilla dripstone drips.",
         .type = ConfigControlTypeV2::Toggle,
         .defaultValue = config_.useDripstoneSounds ? "true" : "false",
+    });
+    schema.node(ConfigNodeV2{
+        .id = "useVanillaDripSound", .key = "useVanillaDripSound", .category = "general",
+        .title = "Vanilla Drop Sound",
+        .description = "Play the vanilla dripstone drip sounds, matching the original DripSounds mod. Off uses custom sound files.",
+        .type = ConfigControlTypeV2::Toggle,
+        .defaultValue = config_.useVanillaDripSound ? "true" : "false",
     });
     schema.node(ConfigNodeV2{
         .id = "soundCategory", .key = "soundCategory", .category = "general",
