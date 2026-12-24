@@ -13,6 +13,14 @@ bool DripScanner::isDripstone(const BlockSnapshot& block) {
     return false;
 }
 
+namespace {
+// A drip landing in a cauldron plays the cauldron drip variant (both in the
+// bundled sounds.json and in the vanilla Bedrock sound definitions).
+bool isCauldron(const std::string& id) {
+    return id == "minecraft:cauldron" || id.ends_with("_cauldron");
+}
+} // namespace
+
 std::vector<DripEvent> DripScanner::scan(const WorldView& world,
                                          const Vec3& playerFeet,
                                          const DripConfig& config,
@@ -58,10 +66,12 @@ std::vector<DripEvent> DripScanner::scan(const WorldView& world,
         BlockSnapshot above = world.getBlock(BlockPos{bx, by + 1, bz});
         if (above.isWater) {
             if (rollDist(rng) < chance) {
+                BlockSnapshot below = world.getBlock(BlockPos{bx, by - 1, bz});
                 events.push_back({DripKind::Water,
                                   {static_cast<float>(bx) + 0.5f,
                                    static_cast<float>(by) + 0.5f,
-                                   static_cast<float>(bz) + 0.5f}});
+                                   static_cast<float>(bz) + 0.5f},
+                                  isCauldron(below.id)});
             }
         } else if (above.isLava) {
             // Lava drips only sound when landing on a block or non-lava fluid,
@@ -71,7 +81,8 @@ std::vector<DripEvent> DripScanner::scan(const WorldView& world,
                 events.push_back({DripKind::Lava,
                                   {static_cast<float>(bx) + 0.5f,
                                    static_cast<float>(by) + 0.5f,
-                                   static_cast<float>(bz) + 0.5f}});
+                                   static_cast<float>(bz) + 0.5f},
+                                  isCauldron(below.id)});
             }
         }
     }

@@ -48,10 +48,13 @@ bool Runtime::load(pl::mod::ModContext& context) {
     // dripstone drip sound events, so a missing/empty sounds.json is non-fatal
     // (vanilla mode does not need sound files).
     if (!engine_.loadSounds(resourceRoot)) {
-        logger.info("No custom DripSounds sound assets found at {} (vanilla drip "
-                    "sound fallback will be used)", resourceRoot.string());
+        logger.error("No custom DripSounds sound assets found at {} — {} sound "
+                     "events resolved. The bundled .fsb audio will not play; the "
+                     "vanilla drip event fallback will be used",
+                     resourceRoot.string(), engine_.soundEventCount());
     } else {
-        logger.info("Loaded DripSounds audio resources from {}", resourceRoot.string());
+        logger.info("Loaded DripSounds audio resources from {} ({} sound events)",
+                    resourceRoot.string(), engine_.soundEventCount());
     }
 
     ConfigManager::get().registerMenu();
@@ -98,11 +101,15 @@ bool Runtime::enable(pl::mod::ModContext& context) {
         return false;
     }
 
-    logger.info("{} enabled (abi={}, sound hooks: play={}, playOptions={})",
+    logger.info("{} enabled (abi={}, normalTick={}, getBlock={}, sound hooks: "
+                "play={}, playOptions={}, sound events={})",
                 Name,
                 abiName(sigs.abi),
+                sigs.normalTick != 0 ? "ok" : "MISSING",
+                sigs.blockSourceGetBlock != 0 ? "ok" : "vtable-only",
                 sigs.soundEnginePlay != 0 ? "active" : "unavailable",
-                sigs.soundEnginePlayOptions != 0 ? "active" : "unavailable");
+                sigs.soundEnginePlayOptions != 0 ? "active" : "unavailable",
+                engine_.soundEventCount());
     enabled_ = true;
     return true;
 }

@@ -9,16 +9,27 @@ namespace {
 constexpr std::uint64_t kRecentPlayWindowMs = 2500;
 
 // Custom-sound registry event keys (used only when useVanillaDripSound is off).
-std::string eventNameFor(DripKind kind) {
-    return kind == DripKind::Water ? "drip.water" : "drip.lava";
+std::string eventNameFor(const DripEvent& event) {
+    if (event.kind == DripKind::Water) {
+        return event.ontoCauldron ? "drip.water_cauldron" : "drip.water";
+    }
+    return event.ontoCauldron ? "drip.lava_cauldron" : "drip.lava";
 }
 
-// Vanilla Bedrock dripstone drip sound events — the exact sounds the original
-// Java DripSounds mod plays (SoundEvents.POINTED_DRIPSTONE_DRIP_WATER/LAVA).
-std::string vanillaEventNameFor(DripKind kind) {
-    return kind == DripKind::Water
-               ? "minecraft:pointed_dripstone_drip_water"
-               : "minecraft:pointed_dripstone_drip_lava";
+// Vanilla Bedrock dripstone drip sound events. Bedrock uses its OWN event
+// names (verified against the Bedrock sound definitions) — NOT the Java names
+// (block.pointed_dripstone.drip_water / minecraft:pointed_dripstone_drip_water,
+// which do not exist in Bedrock and would dispatch to nothing):
+//   water lands      -> drip.water.pointed_dripstone
+//   lava lands       -> drip.lava.pointed_dripstone
+//   into a cauldron  -> cauldron_drip.{water,lava}.pointed_dripstone
+std::string vanillaEventNameFor(const DripEvent& event) {
+    if (event.kind == DripKind::Water) {
+        return event.ontoCauldron ? "cauldron_drip.water.pointed_dripstone"
+                                  : "drip.water.pointed_dripstone";
+    }
+    return event.ontoCauldron ? "cauldron_drip.lava.pointed_dripstone"
+                              : "drip.lava.pointed_dripstone";
 }
 } // namespace
 
@@ -68,34 +79,45 @@ void DripEngine::playDrip(const DripEvent& event) {
 
     if (vol <= 0.001f) return;
 
-    // Record the playback first so GameBridge can suppress the game's matching
-    // native drip sound (fired later in the same tick), preventing double audio.
-    const std::uint64_t now = nowMillis();
-    {
-        std::lock_guard<std::mutex> lock(recentMutex_);
-        recentPlays_[recentCursor_ % recentPlays_.size()] = RecentPlay{event.position, now, true};
-        ++recentCursor_;
-    }
-
     // Route through the injected audio backend, 3D-positioned at the dripstone.
     //
     // By default (useVanillaDripSound = false) we play the bundled real
-    // DripSounds audio (FSB FMOD Studio Banks) via FMOD - the actual
-    // original-mod audio, the truest match to the original drop sound. The
-    // optional useVanillaDripSound = true path plays the vanilla dripstone drip
-    // sound events instead (minecraft:pointed_dripstone_drip_water/_lava),
-    // matching the original Java mod's SoundEvents.POINTED_DRIPSTONE_DRIP_*.
+    // DripSounds audio (FSB FMOD Studio Banks) via FMOD — the actual
+    // original-mod audio. If that playback fails for any reason (FMOD system
+    // not captured yet, file missing, CreateSound rejected the file), we fall
+    // back to the game's own Bedrock drip event so a drip is ALWAYS audible.
+    // The optional useVanillaDripSound = true path plays the Bedrock vanilla
+    // dripstone drip events directly (drip.water.pointed_dripstone /
+    // drip.lava.pointed_dripstone), the Bedrock equivalents of the original
+    // Java mod's SoundEvents.POINTED_DRIPSTONE_DRIP_WATER/LAVA.
+    bool played = false;
     if (audioBackend_) {
         if (config_.useVanillaDripSound) {
-            audioBackend_->playEventSound(
-                vanillaEventNameFor(event.kind), event.position, vol, 1.0f, true);
+            played = audioBackend_->playEventSound(
+                vanillaEventNameFor(event), event.position, vol, 1.0f, true);
         } else {
-            const SoundVariant* variant = registry_.pickRandom(eventNameFor(event.kind), rng_);
+            const SoundVariant* variant = registry_.pickRandom(eventNameFor(event), rng_);
             if (variant && !variant->filePath.empty()) {
-                audioBackend_->playSound(
+                played = audioBackend_->playSound(
                     variant->filePath, event.position, vol, variant->pitch, true);
             }
+            if (!played) {
+                played = audioBackend_->playEventSound(
+                    vanillaEventNameFor(event), event.position, vol, 1.0f, true);
+            }
         }
+    }
+
+    // Record the playback ONLY after something actually played. GameBridge
+    // uses this to suppress the game's matching native drip sound (fired when
+    // the droplet lands, in a later tick) so we never double up. Recording
+    // before the playback attempt meant every failure mode (FMOD not ready,
+    // missing file) also muted the game's own drip sound — total silence.
+    if (played) {
+        const std::uint64_t now = nowMillis();
+        std::lock_guard<std::mutex> lock(recentMutex_);
+        recentPlays_[recentCursor_ % recentPlays_.size()] = RecentPlay{event.position, now, true};
+        ++recentCursor_;
     }
 }
 

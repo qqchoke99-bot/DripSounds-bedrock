@@ -17,6 +17,7 @@ enum class DripKind {
 struct DripEvent {
     DripKind kind;
     Vec3 position; // block-center position of the dripstone the droplet lands on
+    bool ontoCauldron = false; // drip lands in/on a cauldron (plays the cauldron variant)
 };
 
 // Scans the world around the local player for dripstone blocks that have a
